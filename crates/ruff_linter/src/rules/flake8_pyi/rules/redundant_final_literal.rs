@@ -1,12 +1,11 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast, comparable::ComparableExpr};
-use ruff_text_size::{Ranged, TextSize};
+use ruff_python_ast::{self as ast, comparable::ComparableExpr, token::parenthesized_range};
+use ruff_text_size::Ranged;
 
-use crate::Locator;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::fix::snippet::SourceCodeSnippet;
-use crate::{Edit, Fix, FixAvailability, Violation};
+use crate::{Applicability, Edit, Fix, FixAvailability, Violation};
 
 /// ## What it does
 /// Checks for redundant `Final[Literal[...]]` annotations.
@@ -34,6 +33,9 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// x: Final = 42
 /// y: Final = 42
 /// ```
+///
+/// ## Fix safety
+/// This rule's fix is marked as safe unless the annotation contains comments.
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "0.8.0", category = Category::Complexity)]
 pub(crate) struct RedundantFinalLiteral {
@@ -110,29 +112,43 @@ pub(crate) fn redundant_final_literal(checker: &Checker, ann_assign: &ast::StmtA
     // fixing in that case.
     if let Some(assign_value) = assign_value.as_ref() {
         if ComparableExpr::from(assign_value) == ComparableExpr::from(literal) {
-            diagnostic.set_fix(generate_fix(annotation, None, checker.locator()));
+            diagnostic.set_fix(generate_fix(ann_assign, annotation, None, checker));
         }
     } else {
-        diagnostic.set_fix(generate_fix(annotation, Some(literal), checker.locator()));
+        diagnostic.set_fix(generate_fix(ann_assign, annotation, Some(literal), checker));
     }
 }
 
 /// Generate a fix to convert a `Final[Literal[...]]` annotation to a `Final` annotation.
 fn generate_fix(
+    ann_assign: &ast::StmtAnnAssign,
     annotation: &ast::ExprSubscript,
     literal: Option<&ast::Expr>,
-    locator: &Locator,
+    checker: &Checker,
 ) -> Fix {
-    // Remove the `Literal[...]` part from `Final[Literal[...]]`.
-    let deletion = Edit::range_deletion(
-        annotation
-            .slice
-            .range()
-            .sub_start(TextSize::new(1))
-            .add_end(TextSize::new(1)),
-    );
+    let locator = checker.locator();
 
-    // If a literal was provided, insert an assignment.
+    // Replace the whole `Final[Literal[...]]` subscript with `Final`, so that any whitespace,
+    // line breaks, or parentheses inside the brackets are removed too. Keep any parentheses around
+    // `Final`, since it may span multiple lines.
+    let final_range = parenthesized_range(
+        annotation.value.as_ref().into(),
+        annotation.into(),
+        checker.tokens(),
+    )
+    .unwrap_or(annotation.value.range());
+    let replacement =
+        Edit::range_replacement(locator.slice(final_range).to_string(), annotation.range());
+
+    // Comments inside the annotation would be removed along with it.
+    let applicability = if checker.comment_ranges().intersects(annotation.range()) {
+        Applicability::Unsafe
+    } else {
+        Applicability::Safe
+    };
+
+    // If a literal was provided, insert an assignment after the annotation, including any
+    // parentheses around it.
     //
     // For example, change `x: Final[Literal[42]]` to `x: Final = 42`.
     if let Some(literal) = literal {
@@ -141,10 +157,10 @@ fn generate_fix(
                 " = {literal_source}",
                 literal_source = locator.slice(literal)
             ),
-            annotation.end(),
+            ann_assign.end(),
         );
-        Fix::safe_edits(deletion, std::iter::once(assignment))
+        Fix::applicable_edits(replacement, std::iter::once(assignment), applicability)
     } else {
-        Fix::safe_edit(deletion)
+        Fix::applicable_edit(replacement, applicability)
     }
 }

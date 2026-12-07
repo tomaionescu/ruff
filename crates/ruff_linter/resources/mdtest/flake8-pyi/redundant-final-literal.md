@@ -118,7 +118,7 @@ foo: Final[{1, 2, 3}] = {1, 2, 3}  # No issue here
 
 ## Final literal values in Python source
 
-The safe fix preserves the literal value when simplifying a redundant annotation, including a
+The fix preserves the literal value when simplifying a redundant annotation, including a
 multiline annotation and a declaration without an initializer. Ruff withholds the edit when the
 initializer differs from the literal.
 
@@ -185,6 +185,7 @@ help: Replace with `Final`
 8 + z: Final = "this is a really long literal, that won't be rendered in the issue text"
 9 | # This should be fixable, and marked as safe
   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
@@ -227,4 +228,143 @@ error[PYI064]: `Final[Literal[123]]` can be replaced with a bare `Final`
 17 | w2: Final[Literal[123]] = "random value"  # PYI064
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `Final`
+```
+
+## Whitespace and parentheses
+
+The fix also applies when the brackets contain whitespace, line breaks, or parentheses, such as an
+annotation that `ruff format` splits across several lines, and when the annotation is parenthesized.
+
+<!-- fmt:off -->
+
+```pyi
+from typing import Final, Literal
+
+# snapshot: redundant-final-literal
+a: Final[ Literal[1] ]
+# snapshot: redundant-final-literal
+b: Final[
+    Literal["a long string value that does not fit on one line together with the rest"]
+]
+# snapshot: redundant-final-literal
+c: (Final[Literal[True]])
+# snapshot: redundant-final-literal
+d: Final[(Literal[True])]
+```
+
+```snapshot
+error[PYI064]: `Final[Literal[1]]` can be replaced with a bare `Final`
+ --> src/mdtest_snippet.pyi:4:1
+  |
+4 | a: Final[ Literal[1] ]
+  | ^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `Final`
+  |
+3 | # snapshot: redundant-final-literal
+  - a: Final[ Literal[1] ]
+4 + a: Final = 1
+5 | # snapshot: redundant-final-literal
+  |
+
+error[PYI064]: `Final[Literal[...]]` can be replaced with a bare `Final`
+ --> src/mdtest_snippet.pyi:6:1
+  |
+6 | / b: Final[
+7 | |     Literal["a long string value that does not fit on one line together with the rest"]
+8 | | ]
+  | |_^
+help: Replace with `Final`
+  |
+5 | # snapshot: redundant-final-literal
+  - b: Final[
+  -     Literal["a long string value that does not fit on one line together with the rest"]
+  - ]
+6 + b: Final = "a long string value that does not fit on one line together with the rest"
+7 | # snapshot: redundant-final-literal
+  |
+
+error[PYI064]: `Final[Literal[True]]` can be replaced with a bare `Final`
+  --> src/mdtest_snippet.pyi:10:1
+   |
+10 | c: (Final[Literal[True]])
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `Final`
+   |
+9  | # snapshot: redundant-final-literal
+   - c: (Final[Literal[True]])
+10 + c: (Final) = True
+11 | # snapshot: redundant-final-literal
+   |
+
+error[PYI064]: `Final[Literal[True]]` can be replaced with a bare `Final`
+  --> src/mdtest_snippet.pyi:12:1
+   |
+12 | d: Final[(Literal[True])]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `Final`
+   |
+11 | # snapshot: redundant-final-literal
+   - d: Final[(Literal[True])]
+12 + d: Final = True
+   |
+```
+
+Parentheses around `Final` itself are kept, since it may span multiple lines.
+
+```py
+import typing
+from typing import Literal
+
+# snapshot: redundant-final-literal
+x: (typing
+    .Final)[Literal[1]] = 1
+```
+
+```snapshot
+error[PYI064]: `Final[Literal[1]]` can be replaced with a bare `Final`
+ --> src/mdtest_snippet.py:5:1
+  |
+5 | / x: (typing
+6 | |     .Final)[Literal[1]] = 1
+  | |___________________________^
+help: Replace with `Final`
+  |
+5 | x: (typing
+  -     .Final)[Literal[1]] = 1
+6 +     .Final) = 1
+  |
+```
+
+<!-- fmt:on -->
+
+## Comments
+
+The fix is unsafe when the annotation contains comments, because it removes them.
+
+```pyi
+from typing import Final, Literal
+
+# snapshot: redundant-final-literal
+x: Final[
+    Literal[1]  # comment
+] = 1
+```
+
+```snapshot
+error[PYI064]: `Final[Literal[1]]` can be replaced with a bare `Final`
+ --> src/mdtest_snippet.pyi:4:1
+  |
+4 | / x: Final[
+5 | |     Literal[1]  # comment
+6 | | ] = 1
+  | |_____^
+help: Replace with `Final`
+  |
+3 | # snapshot: redundant-final-literal
+  - x: Final[
+  -     Literal[1]  # comment
+  - ] = 1
+4 + x: Final = 1
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
