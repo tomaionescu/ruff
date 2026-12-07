@@ -165,3 +165,44 @@ help: Remove unused private ParamSpec `_P`
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Only statement in a block
+
+When the declaration is the only statement in a block, the fix replaces it with `pass` instead of
+leaving the block empty.
+
+```pyi
+import sys
+from typing import TypeVar, TypeVarTuple
+
+if sys.version_info >= (3, 12):
+    # snapshot: unused-private-type-var
+    _T = TypeVar("_T")
+```
+
+```snapshot
+error[PYI018]: Private TypeVar `_T` is never used
+ --> src/mdtest_snippet.pyi:6:5
+  |
+6 |     _T = TypeVar("_T")
+  |     ^^
+help: Remove unused private TypeVar `_T`
+  |
+5 |     # snapshot: unused-private-type-var
+  -     _T = TypeVar("_T")
+6 +     pass
+7 | if sys.platform == "win32":
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+When a block contains several unused declarations, they are removed one at a time, and the last one
+is replaced with `pass`.
+
+```pyi
+if sys.platform == "win32":
+    # error: [unused-private-type-var] "Private TypeVar `_U` is never used"
+    _U = TypeVar("_U")
+    # error: [unused-private-type-var] "Private TypeVarTuple `_Ts` is never used"
+    _Ts = TypeVarTuple("_Ts")
+```
